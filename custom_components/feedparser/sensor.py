@@ -16,12 +16,15 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 import homeassistant.util.dt as dt
 
 import feedparser
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 __version__ = "0.1.12"
 
 COMPONENT_REPO = "https://github.com/custom-components/sensor.feedparser/"
 
-REQUIREMENTS = ["feedparser"]
+REQUIREMENTS = ["feedparser", "requests", "urllib3"]
 
 CONF_FEED_URL = "feed_url"
 CONF_DATE_FORMAT = "date_format"
@@ -44,6 +47,20 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
         vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): cv.time_period,
     }
 )
+
+# Global session with connection pooling
+_SESSION = None
+
+def _get_session():
+    """Get or create a requests session with connection pooling."""
+    global _SESSION
+    if _SESSION is None:
+        _SESSION = requests.Session()
+        retry = Retry(connect=3, backoff_factor=0.5)
+        adapter = HTTPAdapter(max_retries=retry, pool_connections=10, pool_maxsize=10)
+        _SESSION.mount('http://', adapter)
+        _SESSION.mount('https://', adapter)
+    return _SESSION
 
 
 """@asyncio.coroutine"""
@@ -96,7 +113,8 @@ class FeedParserSensor(SensorEntity):
         self._attr_extra_state_attributes = {"entries": self._entries}
 
     def update(self):
-        parsed_feed = feedparser.parse(self._feed)
+        session = _get_session()
+        parsed_feed = feedparser.parse(self._feed, handlers=[feedparser._FeedParserMixin(session)])
 
         if not parsed_feed:
             return False
